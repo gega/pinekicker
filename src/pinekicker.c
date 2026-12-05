@@ -235,8 +235,9 @@ void boot_main(void)
 
   if(nrf_present)
   {
-    const uint16_t revision = (uint16_t)NRF_FICR->INFO.VARIANT;
-    if(revision >= 0x4730u) *(volatile uint32_t *)0x40000550u = 0u;  /* G0+: APPROTECT.FORCEPROTECT */
+    // FIXME: enable after application test
+    //const uint16_t revision = (uint16_t)NRF_FICR->INFO.VARIANT;
+    //if(revision >= 0x4730u) *(volatile uint32_t *)0x40000550u = 0u;  /* G0+: APPROTECT.FORCEPROTECT */
   }
 #endif
 
