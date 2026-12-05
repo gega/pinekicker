@@ -232,6 +232,12 @@ void boot_main(void)
   
   for(i=0; NRF_NVMC->READY == NVMC_READY_READY_Busy && i<NRF_I_MAX; i++) asm("nop");
   if(i<NRF_I_MAX) nrf_present=1;
+
+  if(nrf_present)
+  {
+    const uint16_t revision = (uint16_t)NRF_FICR->INFO.VARIANT;
+    if(revision >= 0x4730u) *(volatile uint32_t *)0x40000550u = 0u;  /* G0+: APPROTECT.FORCEPROTECT */
+  }
 #endif
 
   // copy ramfunc to ram
