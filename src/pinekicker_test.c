@@ -27,6 +27,7 @@
 */
 #ifdef UNIT_TEST
 
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +56,7 @@ uintptr_t SLOT_BASE_B;
 uintptr_t glob_jump_base;
 int glob_flash_writes;
 int glob_found;
+bool glob_verify_signatures;
 
 #include "pinekicker.c"
 
@@ -129,10 +131,20 @@ const struct ut_pk utpk[]=
  /* 40 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_CONFIRMED, 	   0,     0,    SLOT_B, 0,   2  },
  /* 41 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_CONFIRMED, 	   0,     1,    SLOT_B, 0,   2  },
  /* 42 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_CONFIRMED, 	   1,     0,    SLOT_B, 0,   2  },
- /* 43 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_FAILED, 	   0,     0,    SLOT_x, 0,   2  },
- /* 44 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_FAILED, 	   0,     1,    SLOT_x, 0,   2  },
- /* 45 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_FAILED, 	   1,     0,    SLOT_x, 0,   2  },
+ /* 43 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_FAILED, 	   0,     0,    SLOT_A, 0,   2  },
+ /* 44 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_FAILED, 	   0,     1,    SLOT_A, 0,   2  },
+ /* 45 */ { SLOT_STATUS_FAILED, 	SLOT_STATUS_FAILED, 	   1,     0,    SLOT_B, 0,   2  },
 
+  { SLOT_STATUS_STALE, SLOT_STATUS_FAILED,    2, 1, SLOT_A, 0, 2 },
+  { SLOT_STATUS_FAILED, SLOT_STATUS_STALE,    1, 2, SLOT_B, 0, 2 },
+  { SLOT_STATUS_STALE, SLOT_STATUS_STALE,     1, 2, SLOT_A, 0, 2 },
+  { SLOT_STATUS_STALE, SLOT_STATUS_STALE,     2, 1, SLOT_B, 0, 2 },
+  { SLOT_STATUS_STALE, SLOT_STATUS_CONFIRMED, 1, 2, SLOT_B, 0, 2 },
+  { SLOT_STATUS_CONFIRMED, SLOT_STATUS_STALE, 2, 1, SLOT_A, 0, 2 },
+  { 0, SLOT_STATUS_FAILED,                    1, 2, SLOT_B, 0, 2 },
+  { SLOT_STATUS_FAILED, 0,                    2, 1, SLOT_A, 0, 2 },
+  { 0, 0,                                     1, 2, SLOT_A, 0, 2 },
+  { 0, 0,                                     2, 1, SLOT_B, 0, 2 },
   {0,0,0,0,-1,0,0}
 };
 
@@ -193,7 +205,43 @@ int main(int argc, char **argv)
       }
     }
     if(ok==j) printf("OK\n");
+    else return(1);
   }
+
+  memset(slot_001_a, 0, sizeof(slot_001_a));
+  memset(slot_001_b, 0, sizeof(slot_001_b));
+  slot_001_a[0] = (struct slot_header){ .magic=SLOT_MAGIC,
+    .status=SLOT_STATUS_CONFIRMED, .length=sizeof(slot_001_a),
+    .vtor_offset=sizeof(slot_001_a)-7 };
+  slot_001_b[0] = (struct slot_header){ .magic=SLOT_MAGIC,
+    .status=SLOT_STATUS_STALE, .length=sizeof(slot_001_b) };
+  glob_jump_base=0;
+  boot_main();
+  assert(glob_jump_base==SLOT_BASE_B);
+  slot_001_a[0].length=0;
+  glob_jump_base=0;
+  boot_main();
+  assert(glob_jump_base==SLOT_BASE_B);
+  slot_001_b[0].length=0;
+  glob_jump_base=0;
+  boot_main();
+  assert(glob_jump_base==0);
+  slot_001_a[0].length=sizeof(slot_001_a);
+  slot_001_a[0].vtor_offset=sizeof(slot_001_a)-8;
+  boot_main(); // Exactly eight bytes remaining is enough for SP and PC.
+  assert(glob_jump_base==SLOT_BASE_A);
+
+  // Invalid signatures must never boot, even with failed status writes.
+  slot_001_a[0].status=SLOT_STATUS_FAILED;
+  slot_001_b[0].status=SLOT_STATUS_STALE;
+  slot_001_b[0].length=sizeof(slot_001_b);
+  glob_verify_signatures=true;
+  glob_jump_base=0;
+  glob_flash_writes=0;
+  boot_main();
+  assert(glob_jump_base==0 && glob_flash_writes==2);
+  glob_verify_signatures=false;
+  printf("fallback OK\n");
 
   for(argv++;argc>1;argv++,argc--)
   {

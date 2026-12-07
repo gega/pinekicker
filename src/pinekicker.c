@@ -29,8 +29,6 @@
 #include "core_cm4.h"
 #endif
 
-#include <assert.h>
-
 #include "sha256.h"
 
 #include "uECC.h"
@@ -60,7 +58,7 @@ uint32_t __ramfunc_end__;
 typedef void (*entry_fn_t)(void);
 
 static int nrf_present=0;
-const char verstag[]="\0" PINEKICKER_VERSION_STRING;
+const char verstag[] __attribute__((used, section(".verstag")))="\0" PINEKICKER_VERSION_STRING;
 
 #define NRF_I_MAX (9999)
 
@@ -136,7 +134,20 @@ const volatile struct slot_header *choose_slot(volatile const struct slot_header
   s = pick_newest(a, b, SLOT_STATUS_TESTING3);
   if(s!=NULL) return(s);
 
-  return(pick_newest(a, b, SLOT_STATUS_CONFIRMED));
+  s = pick_newest(a, b, SLOT_STATUS_CONFIRMED);
+  if(s!=NULL) return(s);
+
+  // fallback path: STALE, FAILED, rest (oldest first)
+  if(!a) return(b);
+  if(!b) return(a);
+  if(a->status != b->status)
+  {
+    if(a->status == SLOT_STATUS_STALE) return(a);
+    if(b->status == SLOT_STATUS_STALE) return(b);
+    if(a->status == SLOT_STATUS_FAILED) return(a);
+    if(b->status == SLOT_STATUS_FAILED) return(b);
+  }
+  return(b->version < a->version ? b : a);
 }
 
 static bool verify_signature(uintptr_t slot_base, volatile const struct slot_header *h)
@@ -191,15 +202,16 @@ static void __attribute__((naked)) handover(volatile uint32_t *vtor)
 }
 #endif
 
-static void jump_to_app(uintptr_t slot_base, volatile const struct slot_header *h)
+static bool jump_to_app(uintptr_t slot_base, volatile const struct slot_header *h)
 {
+    if(h->length < 8 || h->vtor_offset > h->length - 8) return(false);
 #ifndef UNIT_TEST
 
-    assert(((slot_base + h->vtor_offset) & 0xff) == 0);
+    if(((slot_base + h->vtor_offset) & 0xff) != 0) return(false);
 
     volatile uint32_t *vtor = (uint32_t *)(slot_base + h->vtor_offset);
 
-    assert((vtor[0] & 0x7) == 0);
+    if((vtor[0] & 0x7) != 0) return(false);
 
     __disable_irq();
 
@@ -217,6 +229,7 @@ static void jump_to_app(uintptr_t slot_base, volatile const struct slot_header *
     while(1);
 #else
     glob_jump_base = slot_base;
+    return(true);
 #endif
 }
 
@@ -264,33 +277,24 @@ void boot_main(void)
 #endif
 
     uintptr_t base = (s == ha) ? SLOT_BASE_A : SLOT_BASE_B;
+    // Attempt each slot at most once, even if updating its status fails.
+    if(s == ha) ha = NULL;
+    else hb = NULL;
 
-#ifndef UNIT_TEST
+#ifdef UNIT_TEST
+    if(glob_verify_signatures)
+#endif
     if(!verify_signature(base, s))
     {
       set_slot_status((uintptr_t)&s->status, SLOT_STATUS_FAILED);
-      for(i=1;verstag[i]!='\0';i++) if(((const char *)&s)[i]!=verstag[i]) break;
-      if(verstag[i]=='\0') continue;
-      NVIC_SystemReset();
+      continue;
     }
-#endif
 
     if(s->status == SLOT_STATUS_NEW)           set_slot_status((uintptr_t)&s->status, SLOT_STATUS_TESTING1);
     else if(s->status == SLOT_STATUS_TESTING1) set_slot_status((uintptr_t)&s->status, SLOT_STATUS_TESTING2);
     else if(s->status == SLOT_STATUS_TESTING2) set_slot_status((uintptr_t)&s->status, SLOT_STATUS_TESTING3);
     else if(s->status == SLOT_STATUS_TESTING3) set_slot_status((uintptr_t)&s->status, SLOT_STATUS_STALE);
 
-    if((s->vtor_offset) >= (s->length-8))
-    {
-#ifndef UNIT_TEST
-      continue;
-#else
-      break;
-#endif
-    }
-
-    jump_to_app(base, s);
-
-    break;
+    if(jump_to_app(base, s)) break;
   }
 }

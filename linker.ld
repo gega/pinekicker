@@ -9,6 +9,11 @@ _imghdr_size = 0x0;
 
 SECTIONS
 {
+  .verstag :
+  {
+    KEEP(*(.verstag))
+  } > FLASH
+
   /* RAM function for the flash writer function */
   .ramfunc :
   {
