@@ -94,7 +94,7 @@ int write_mcu_flash(uintptr_t addr, const uint8_t *data, int32_t len)
 
 static int set_slot_status(volatile const uintptr_t status, uint32_t desired)
 {
-    if((status&4)!=0) return(-1);
+    if((status&3)!=0) return(-1);
     uint32_t current = *((uint32_t *)status);
     if ((current & desired) != desired) return(-1);
     uint32_t mask = desired | ~current; // write only new '0's
